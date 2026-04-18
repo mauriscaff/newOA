@@ -1,7 +1,7 @@
 import { CheckCircle2, AlertTriangle, XCircle, PowerOff } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { StorageHealth } from "@/lib/mock-data";
-import { healthLabel } from "@/lib/mock-data";
+import type { StorageHealth } from "@/lib/types";
+import { storageHealthLabel } from "@/lib/types";
 
 const cfg: Record<
   StorageHealth,
@@ -36,7 +36,7 @@ export function HealthBadge({ status, compact = false }: { status: StorageHealth
     return (
       <span className="inline-flex items-center gap-1.5">
         <span className={cn("h-1.5 w-1.5 rounded-full", c.dot)} aria-hidden />
-        <span className="text-xs text-muted-foreground">{healthLabel[status]}</span>
+        <span className="text-xs text-muted-foreground">{storageHealthLabel[status]}</span>
       </span>
     );
   }
@@ -48,7 +48,7 @@ export function HealthBadge({ status, compact = false }: { status: StorageHealth
       )}
     >
       <Icon className="h-3 w-3" />
-      {healthLabel[status]}
+      {storageHealthLabel[status]}
     </span>
   );
 }

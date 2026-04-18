@@ -1,4 +1,4 @@
-import { LayoutDashboard, HardDrive, FileText, Settings } from "lucide-react";
+import { LayoutDashboard, HardDrive, Cpu, Bell, FileText, Settings } from "lucide-react";
 import { NavLink } from "@/components/NavLink";
 import {
   Sidebar,
@@ -17,6 +17,8 @@ import {
 const items = [
   { title: "Overview", url: "/", icon: LayoutDashboard, end: true },
   { title: "Storages", url: "/storages", icon: HardDrive, end: false },
+  { title: "Hardware", url: "/hardware", icon: Cpu, end: false },
+  { title: "Alertas", url: "/alarms", icon: Bell, end: false },
   { title: "Relatórios", url: "/reports", icon: FileText, end: false },
   { title: "Configurações", url: "/settings", icon: Settings, end: false },
 ];

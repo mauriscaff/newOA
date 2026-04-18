@@ -1,0 +1,207 @@
+import { useEffect, useMemo, useState } from "react";
+import { Cpu, RefreshCw } from "lucide-react";
+import { PageState } from "@/components/feedback/PageState";
+import { EnclosureViewer } from "@/components/hardware/EnclosureViewer";
+import { HardwareDetailsPanel } from "@/components/hardware/HardwareDetailsPanel";
+import { TopologyTree } from "@/components/hardware/TopologyTree";
+import { Button } from "@/components/ui/button";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { useStorageTopology } from "@/hooks/useTopology";
+import { buildTopologyTree, selectTreeNode } from "@/lib/topology-adapters";
+import { cn } from "@/lib/utils";
+import type { HardwareStorageOption, TreeNode } from "@/lib/types";
+
+interface DevicesPanelProps {
+  storages: HardwareStorageOption[];
+}
+
+function storageKey(storage: HardwareStorageOption) {
+  return `${storage.category}::${storage.storage}`.toLowerCase();
+}
+
+function hasTreeNode(nodes: TreeNode[], nodeId: string): boolean {
+  for (const node of nodes) {
+    if (node.id === nodeId) {
+      return true;
+    }
+    if (Array.isArray(node.children) && hasTreeNode(node.children, nodeId)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Nem toda selecao valida aparece na arvore — clicar num disco do grid gera
+// "disk:<enc>:<id>" que nao existe como no na TopologyTree.
+function isSelectableId(nodes: TreeNode[], nodeId: string): boolean {
+  if (!nodeId) return false;
+  if (hasTreeNode(nodes, nodeId)) return true;
+  return nodeId.startsWith("disk:") || nodeId.startsWith("orphan-disk:");
+}
+
+export function DevicesPanel({ storages }: DevicesPanelProps) {
+  const [selectedStorageKey, setSelectedStorageKey] = useState("");
+
+  useEffect(() => {
+    if (!storages.length) {
+      setSelectedStorageKey("");
+      return;
+    }
+
+    if (!selectedStorageKey || !storages.some((item) => storageKey(item) === selectedStorageKey)) {
+      setSelectedStorageKey(storageKey(storages[0]));
+    }
+  }, [storages, selectedStorageKey]);
+
+  const selectedStorage = useMemo(
+    () => storages.find((item) => storageKey(item) === selectedStorageKey) ?? null,
+    [storages, selectedStorageKey],
+  );
+
+  const topologyQuery = useStorageTopology(selectedStorage?.category, selectedStorage?.storage);
+  const topology = topologyQuery.data;
+  const topologyNodes = useMemo(() => (topology ? buildTopologyTree(topology) : []), [topology]);
+
+  const [selectedNodeId, setSelectedNodeId] = useState("");
+
+  useEffect(() => {
+    if (!topologyNodes.length) {
+      setSelectedNodeId("");
+      return;
+    }
+
+    const defaultNodeId = topologyNodes[0].id;
+    if (!selectedNodeId || !isSelectableId(topologyNodes, selectedNodeId)) {
+      setSelectedNodeId(defaultNodeId);
+    }
+  }, [topologyNodes, selectedNodeId]);
+
+  if (!storages.length) {
+    return <PageState title="Sem dados para Devices" description="Nenhum storage foi retornado para montar a topologia fisica." />;
+  }
+
+  if (!selectedStorage) {
+    return <PageState title="Storage invalido" description="Selecione um storage valido para consultar a topologia." />;
+  }
+
+  if (topologyQuery.isLoading) {
+    return <PageState title="Carregando topologia" description="Consultando enclosures, discos, IOMs e modulos fisicos..." loading />;
+  }
+
+  if (topologyQuery.error || !topology) {
+    const detail = topologyQuery.error instanceof Error ? topologyQuery.error.message : "Falha desconhecida";
+    return (
+      <div className="space-y-3">
+        <PageState title="Erro ao carregar Devices" description={detail} />
+        <Button type="button" variant="outline" onClick={() => topologyQuery.refetch()}>
+          Tentar novamente
+        </Button>
+      </div>
+    );
+  }
+
+  const detail = selectTreeNode(topology, selectedNodeId);
+
+  const controllerRows = topology.enclosures.flatMap((enclosure) =>
+    enclosure.children.controllers.map((controller) => ({
+      id: controller.id,
+      location: `${enclosure.name}.${controller.side || "?"}`,
+      health: controller.health,
+      running: controller.running,
+      cpu: controller.cpu,
+      memory: controller.memory,
+      temp: controller.temperatureC,
+    })),
+  );
+
+  return (
+    <div className="space-y-3">
+      <div className="panel flex flex-wrap items-center justify-between gap-2 p-3">
+        <div className="flex flex-wrap gap-2">
+          {storages.map((storage) => {
+            const key = storageKey(storage);
+            const active = key === selectedStorageKey;
+            return (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSelectedStorageKey(key)}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-xs",
+                  active
+                    ? "border-primary bg-primary/15 text-primary"
+                    : "border-border bg-surface-2 text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {storage.storage}
+              </button>
+            );
+          })}
+        </div>
+
+        <Button type="button" variant="outline" className="h-8" onClick={() => topologyQuery.refetch()}>
+          <RefreshCw className={cn("mr-2 h-3.5 w-3.5", topologyQuery.isFetching ? "animate-spin" : "")} />
+          Recarregar hardware
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 2xl:grid-cols-[280px_minmax(0,1fr)_360px]">
+        <div className="panel p-3">
+          <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Equipamentos</p>
+          <TopologyTree nodes={topologyNodes} selectedNodeId={selectedNodeId} onSelectNode={setSelectedNodeId} />
+        </div>
+
+        <EnclosureViewer topology={topology} selectedNodeId={selectedNodeId} onSelectNode={setSelectedNodeId} />
+
+        <HardwareDetailsPanel detail={detail} topology={topology} />
+      </div>
+
+      <div className="panel p-3">
+        <div className="mb-3 flex items-center gap-2">
+          <Cpu className="h-4 w-4 text-primary" />
+          <h3 className="text-sm font-semibold text-foreground">Controladoras ({controllerRows.length})</h3>
+        </div>
+
+        {controllerRows.length ? (
+          <div className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Controller</TableHead>
+                  <TableHead>Location</TableHead>
+                  <TableHead>Health</TableHead>
+                  <TableHead>Running</TableHead>
+                  <TableHead className="text-right">CPU %</TableHead>
+                  <TableHead className="text-right">Mem %</TableHead>
+                  <TableHead className="text-right">Temp (C)</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {controllerRows.map((row) => (
+                  <TableRow key={`${row.location}-${row.id}`}>
+                    <TableCell className="font-mono text-xs text-primary">{row.id}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{row.location}</TableCell>
+                    <TableCell className={cn("text-xs", row.health.toLowerCase().includes("normal") ? "text-success" : "text-destructive")}>{row.health}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{row.running}</TableCell>
+                    <TableCell className="text-right text-xs text-numeric text-muted-foreground">{row.cpu.toFixed(0)}</TableCell>
+                    <TableCell className="text-right text-xs text-numeric text-muted-foreground">{row.memory.toFixed(0)}</TableCell>
+                    <TableCell className="text-right text-xs text-numeric text-muted-foreground">{row.temp === null ? "N/A" : row.temp.toFixed(0)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        ) : (
+          <PageState className="min-h-20" title="Sem controladoras" description="Nao houve retorno de controladoras para o storage selecionado." />
+        )}
+      </div>
+    </div>
+  );
+}
