@@ -213,15 +213,30 @@ export interface RawControllerPayload {
   location?: string;
   cpu?: number;
   cpu_usage?: number | string;
+  cpu_info?: string;
   memory?: number;
   memory_usage?: number | string;
+  memory_total_gb?: number;
   temp?: number;
   temperature?: number | string;
   health?: string;
   status?: string;
   running_status?: string;
   bios_version?: string;
+  bmc_version?: string;
+  software_version?: string;
+  logic_version?: string;
+  pcb_version?: string;
+  ses_version?: string;
+  board_model?: string;
+  sn?: string;
   serial?: string;
+  barcode?: string;
+  is_master?: boolean;
+  role?: string;
+  voltage?: string;
+  dirty_data_rate?: string | number;
+  parent_id?: string;
 }
 
 export interface RawAlarmsResponse {

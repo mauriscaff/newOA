@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
-import { Cpu, RefreshCw } from "lucide-react";
+import { Fragment, useEffect, useMemo, useState } from "react";
+import { ChevronDown, Cpu, RefreshCw } from "lucide-react";
+import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { PageState } from "@/components/feedback/PageState";
 import { EnclosureViewer } from "@/components/hardware/EnclosureViewer";
 import { HardwareDetailsPanel } from "@/components/hardware/HardwareDetailsPanel";
 import { TopologyTree } from "@/components/hardware/TopologyTree";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Table,
@@ -13,10 +15,11 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { useControllers, useHardwareHistory } from "@/hooks/useControllers";
 import { useStorageTopology } from "@/hooks/useTopology";
 import { buildTopologyTree, selectTreeNode } from "@/lib/topology-adapters";
 import { cn } from "@/lib/utils";
-import type { HardwareStorageOption, TreeNode } from "@/lib/types";
+import type { HardwareStorageOption, RawControllerPayload, TreeNode } from "@/lib/types";
 
 interface DevicesPanelProps {
   storages: HardwareStorageOption[];
@@ -69,6 +72,19 @@ export function DevicesPanel({ storages }: DevicesPanelProps) {
   const topology = topologyQuery.data;
   const topologyNodes = useMemo(() => (topology ? buildTopologyTree(topology) : []), [topology]);
 
+  const controllersQuery = useControllers(selectedStorage?.category, selectedStorage?.storage);
+  const historyQuery = useHardwareHistory(selectedStorage?.category, 24);
+
+  const controllersById = useMemo(() => {
+    const map: Record<string, RawControllerPayload> = {};
+    const list = controllersQuery.data?.controllers ?? [];
+    for (const c of list) {
+      if (c?.id) map[String(c.id)] = c;
+    }
+    return map;
+  }, [controllersQuery.data]);
+
+  const [expandedControllerId, setExpandedControllerId] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState("");
 
   useEffect(() => {
@@ -184,22 +200,170 @@ export function DevicesPanel({ storages }: DevicesPanelProps) {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {controllerRows.map((row) => (
-                  <TableRow key={`${row.location}-${row.id}`}>
-                    <TableCell className="font-mono text-xs text-primary">{row.id}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{row.location}</TableCell>
-                    <TableCell className={cn("text-xs", row.health.toLowerCase().includes("normal") ? "text-success" : "text-destructive")}>{row.health}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">{row.running}</TableCell>
-                    <TableCell className="text-right text-xs text-numeric text-muted-foreground">{row.cpu.toFixed(0)}</TableCell>
-                    <TableCell className="text-right text-xs text-numeric text-muted-foreground">{row.memory.toFixed(0)}</TableCell>
-                    <TableCell className="text-right text-xs text-numeric text-muted-foreground">{row.temp === null ? "N/A" : row.temp.toFixed(0)}</TableCell>
-                  </TableRow>
-                ))}
+                {controllerRows.map((row) => {
+                  const expanded = expandedControllerId === row.id;
+                  const rich = controllersById[row.id];
+                  const historyKey = selectedStorage ? `${selectedStorage.storage}_${row.id}` : "";
+                  const history = historyQuery.data?.[historyKey];
+                  return (
+                    <Fragment key={`${row.location}-${row.id}`}>
+                      <TableRow
+                        onClick={() => setExpandedControllerId(expanded ? null : row.id)}
+                        className="cursor-pointer hover:bg-surface-2/50"
+                      >
+                        <TableCell className="font-mono text-xs text-primary">
+                          <span className="inline-flex items-center gap-1">
+                            <ChevronDown className={cn("h-3.5 w-3.5 transition-transform", expanded ? "rotate-180" : "")} />
+                            {row.id}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{row.location}</TableCell>
+                        <TableCell className={cn("text-xs", row.health.toLowerCase().includes("normal") ? "text-success" : "text-destructive")}>{row.health}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{row.running}</TableCell>
+                        <TableCell className="text-right text-xs text-numeric text-muted-foreground">{row.cpu.toFixed(0)}</TableCell>
+                        <TableCell className="text-right text-xs text-numeric text-muted-foreground">{row.memory.toFixed(0)}</TableCell>
+                        <TableCell className="text-right text-xs text-numeric text-muted-foreground">{row.temp === null ? "N/A" : row.temp.toFixed(0)}</TableCell>
+                      </TableRow>
+                      {expanded ? (
+                        <TableRow className="bg-surface-1/30 hover:bg-surface-1/30">
+                          <TableCell colSpan={7} className="p-0">
+                            <ControllerDetail
+                              controllerId={row.id}
+                              rich={rich}
+                              loading={controllersQuery.isLoading}
+                              history={history}
+                            />
+                          </TableCell>
+                        </TableRow>
+                      ) : null}
+                    </Fragment>
+                  );
+                })}
               </TableBody>
             </Table>
           </div>
         ) : (
           <PageState className="min-h-20" title="Sem controladoras" description="Nao houve retorno de controladoras para o storage selecionado." />
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface HistorySeries {
+  timestamps: string[];
+  cpu: number[];
+  memory: number[];
+}
+
+interface ControllerDetailProps {
+  controllerId: string;
+  rich?: RawControllerPayload;
+  loading: boolean;
+  history?: HistorySeries;
+}
+
+function fmt(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  return String(value);
+}
+
+function ControllerDetail({ controllerId, rich, loading, history }: ControllerDetailProps) {
+  if (loading && !rich) {
+    return (
+      <div className="p-4 text-xs text-muted-foreground">Carregando detalhes da controladora {controllerId}…</div>
+    );
+  }
+
+  if (!rich) {
+    return (
+      <div className="p-4 text-xs text-muted-foreground">
+        Sem detalhes adicionais para a controladora <span className="font-mono text-primary">{controllerId}</span>. O
+        endpoint <code>/api/hardware/controllers</code> nao retornou dados enriquecidos.
+      </div>
+    );
+  }
+
+  const chartData = (history?.timestamps ?? []).map((t, i) => ({
+    t,
+    cpu: history?.cpu?.[i] ?? 0,
+    memory: history?.memory?.[i] ?? 0,
+  }));
+
+  const hwFields: Array<[string, unknown]> = [
+    ["CPU", rich.cpu_info],
+    ["Memoria total", rich.memory_total_gb ? `${rich.memory_total_gb} GB` : undefined],
+    ["Modelo placa", rich.board_model ?? rich.model],
+    ["Serial (SN)", rich.sn ?? rich.serial],
+    ["BarCode", rich.barcode],
+    ["Voltagem", rich.voltage],
+    ["Dirty data", rich.dirty_data_rate],
+    ["Papel", rich.role ?? (rich.is_master ? "Master" : "Slave")],
+    ["Parent", rich.parent_id],
+  ];
+
+  const swFields: Array<[string, unknown]> = [
+    ["Software", rich.software_version],
+    ["BIOS", rich.bios_version],
+    ["BMC", rich.bmc_version],
+    ["Logic", rich.logic_version],
+    ["PCB", rich.pcb_version],
+    ["SES", rich.ses_version],
+  ];
+
+  return (
+    <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-3">
+      <div>
+        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Hardware</p>
+        <dl className="space-y-1 text-xs">
+          {hwFields.map(([label, value]) => (
+            <div key={label} className="flex items-start justify-between gap-3 border-b border-border/40 pb-1">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="max-w-[60%] break-words text-right text-foreground">{fmt(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+
+      <div>
+        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">Versoes de software</p>
+        <dl className="space-y-1 font-mono text-xs">
+          {swFields.map(([label, value]) => (
+            <div key={label} className="flex items-start justify-between gap-3 border-b border-border/40 pb-1">
+              <dt className="text-muted-foreground">{label}</dt>
+              <dd className="max-w-[60%] break-all text-right text-foreground">{fmt(value)}</dd>
+            </div>
+          ))}
+        </dl>
+        {rich.is_master ? (
+          <Badge variant="outline" className="mt-3 border-primary/40 bg-primary/10 text-[10px] text-primary">
+            Controladora MASTER
+          </Badge>
+        ) : null}
+      </div>
+
+      <div>
+        <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">CPU / Memoria (24h)</p>
+        {chartData.length > 1 ? (
+          <div className="h-40 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={chartData} margin={{ top: 4, right: 8, bottom: 4, left: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" strokeOpacity={0.4} />
+                <XAxis dataKey="t" tick={{ fontSize: 9 }} hide />
+                <YAxis domain={[0, 100]} tick={{ fontSize: 9 }} width={24} />
+                <Tooltip
+                  contentStyle={{ fontSize: 10, background: "hsl(var(--surface-1))", border: "1px solid hsl(var(--border))" }}
+                  labelStyle={{ fontSize: 10 }}
+                />
+                <Line type="monotone" dataKey="cpu" stroke="hsl(var(--primary))" strokeWidth={1.5} dot={false} name="CPU %" isAnimationActive={false} />
+                <Line type="monotone" dataKey="memory" stroke="hsl(var(--warning))" strokeWidth={1.5} dot={false} name="Mem %" isAnimationActive={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <p className="text-xs text-muted-foreground">
+            Sem historico disponivel para esta controladora ainda. O coletor leva alguns minutos para acumular pontos.
+          </p>
         )}
       </div>
     </div>
